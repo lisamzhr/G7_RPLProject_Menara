@@ -36,6 +36,8 @@ def test_actuator_command_flow(client, db_session):
     commands = poll_res.json()
     assert len(commands) == 1
     assert commands[0]["command_id"] == cmd_id
+    assert commands[0]["actuator_type"] == "sprinkler"
+    assert commands[0]["channel"] == 1
 
     # 3. Node acknowledges command execution with executed_at
     ack_res = client.post(
@@ -211,3 +213,153 @@ def test_actuator_cooldown_timezone_safety(client, db_session):
     )
     assert res2.status_code == 400
     assert "cooldown active" in res2.json()["detail"].lower()
+
+
+def test_node_heartbeat_updates_actuators_and_validates_mac(client, db_session):
+    from datetime import timedelta
+
+    from app.models.base import ensure_utc
+
+    zone = db_session.query(PlantZone).first()
+    act = Actuator(
+        zone_id=zone.id,
+        type="mister",
+        driver="relay",
+        channel=2,
+        gpio_pin=25,
+        status="offline",
+        last_seen_at=datetime.now(UTC) - timedelta(hours=2),
+    )
+    db_session.add(act)
+    db_session.commit()
+
+    # Missing X-Node-MAC header -> 401
+    res_unauth = client.post(
+        f"/api/v1/nodes/{TEST_NODE_MAC}/heartbeat",
+        json={"actuators": [{"channel": 2, "type": "mister", "is_on": False, "remaining_seconds": 0}]},
+    )
+    assert res_unauth.status_code == 401
+
+    # Valid heartbeat -> refreshes actuator status & last_seen_at
+    res_ok = client.post(
+        f"/api/v1/nodes/{TEST_NODE_MAC}/heartbeat",
+        headers={"X-Node-MAC": TEST_NODE_MAC},
+        json={
+            "uptime_seconds": 120,
+            "wifi_rssi": -58,
+            "actuators": [
+                {"channel": 2, "type": "mister", "is_on": True, "remaining_seconds": 25}
+            ],
+        },
+    )
+    assert res_ok.status_code == 200
+    body = res_ok.json()
+    assert body["status"] == "ok"
+    assert body["actuators_updated"] >= 1
+
+    db_session.refresh(act)
+    assert act.status == "active"
+    assert ensure_utc(act.last_seen_at) is not None
+
+
+def test_check_node_health_flags_stale_relay_actuator_offline(db_session, monkeypatch):
+    from datetime import timedelta
+
+    from app.jobs import check_node_health
+    from app.models.alert import Alert
+
+    zone = db_session.query(PlantZone).first()
+    stale_act = Actuator(
+        zone_id=zone.id,
+        name="Stale Relay",
+        type="sprinkler",
+        driver="relay",
+        channel=1,
+        status="active",
+        last_seen_at=datetime.now(UTC) - timedelta(hours=1),
+    )
+    db_session.add(stale_act)
+    db_session.commit()
+
+    monkeypatch.setattr(check_node_health, "SessionLocal", lambda: db_session)
+    monkeypatch.setattr(db_session, "close", lambda: None)
+
+    check_node_health.job_check_node_health()
+    db_session.refresh(stale_act)
+    assert stale_act.status == "offline"
+
+    alert = (
+        db_session.query(Alert)
+        .filter(Alert.zone_id == zone.id, Alert.type == "actuator_offline")
+        .first()
+    )
+    assert alert is not None
+
+
+def test_verify_actions_skips_non_irrigation_actuators(db_session, monkeypatch):
+    from datetime import timedelta
+
+    from app.jobs import verify_actions
+    from app.models.alert import Alert
+    from app.models.control_action import ControlAction
+    from app.models.sensor_reading import SensorReading
+
+    zone = db_session.query(PlantZone).first()
+    node = zone.sensor_nodes[0]
+    light = Actuator(
+        zone_id=zone.id,
+        type="grow_light",
+        driver="relay",
+        channel=3,
+        max_on_seconds=120,
+        min_interval_minutes=0,
+    )
+    db_session.add(light)
+    db_session.flush()
+
+    exec_time = datetime.now(UTC) - timedelta(minutes=15)
+    db_session.add(
+        ControlAction(
+            actuator_id=light.id,
+            command="turn_on",
+            duration_seconds=60,
+            source="user",
+            status="acked",
+            executed_at=exec_time,
+        )
+    )
+    db_session.add(
+        SensorReading(
+            node_id=node.id,
+            ts=exec_time - timedelta(minutes=2),
+            soil_moisture_pct=60.0,
+            temperature_c=26.0,
+            humidity_pct=70.0,
+            lux=12000.0,
+            is_valid=True,
+        )
+    )
+    db_session.add(
+        SensorReading(
+            node_id=node.id,
+            ts=exec_time + timedelta(minutes=5),
+            soil_moisture_pct=59.5,
+            temperature_c=26.0,
+            humidity_pct=70.0,
+            lux=25000.0,
+            is_valid=True,
+        )
+    )
+    db_session.commit()
+
+    monkeypatch.setattr(verify_actions, "SessionLocal", lambda: db_session)
+    monkeypatch.setattr(db_session, "close", lambda: None)
+
+    verify_actions.job_verify_actuator_responses()
+    alert = (
+        db_session.query(Alert)
+        .filter(Alert.zone_id == zone.id, Alert.type == "valve_line_failure")
+        .first()
+    )
+    assert alert is None
+

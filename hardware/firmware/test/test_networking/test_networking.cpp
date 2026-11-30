@@ -60,6 +60,27 @@ void test_config_storage_load_fallback_secrets(void) {
     TEST_ASSERT_TRUE(strlen(cfg.api_base_url) > 0);
 }
 
+void test_config_storage_api_url_resolution(void) {
+    char resolved[128];
+
+    // Empty NVS value falls back to secrets.h compile-time default
+    ConfigStorage::resolveApiBaseUrl("", "https://menara-be.digilabui.cloud/api/v1", resolved, sizeof(resolved));
+    TEST_ASSERT_EQUAL_STRING("https://menara-be.digilabui.cloud/api/v1", resolved);
+
+    // Stale example placeholder in NVS falls back to real secrets.h default
+    ConfigStorage::resolveApiBaseUrl("http://192.168.1.100:8000/api/v1", "https://menara-be.digilabui.cloud/api/v1", resolved, sizeof(resolved));
+    TEST_ASSERT_EQUAL_STRING("https://menara-be.digilabui.cloud/api/v1", resolved);
+
+    // Explicit custom NVS URL is preserved
+    ConfigStorage::resolveApiBaseUrl("https://custom.menara.local/api/v1", "https://menara-be.digilabui.cloud/api/v1", resolved, sizeof(resolved));
+    TEST_ASSERT_EQUAL_STRING("https://custom.menara.local/api/v1", resolved);
+
+    // Storage normalization: matching default stores "" so future secrets.h changes take effect
+    TEST_ASSERT_EQUAL_STRING("", ConfigStorage::normalizeApiUrlForStorage("https://menara-be.digilabui.cloud/api/v1", "https://menara-be.digilabui.cloud/api/v1"));
+    TEST_ASSERT_EQUAL_STRING("", ConfigStorage::normalizeApiUrlForStorage("http://192.168.1.100:8000/api/v1", "https://menara-be.digilabui.cloud/api/v1"));
+    TEST_ASSERT_EQUAL_STRING("https://custom.menara.local/api/v1", ConfigStorage::normalizeApiUrlForStorage("https://custom.menara.local/api/v1", "https://menara-be.digilabui.cloud/api/v1"));
+}
+
 // ==============================================================================
 // 2. WiFiManager Unit Tests
 // ==============================================================================
@@ -105,16 +126,25 @@ void test_api_client_config_getters(void) {
     client.setConfig("https://api.menara.example.com/api/v1");
     TEST_ASSERT_EQUAL_STRING("https://api.menara.example.com/api/v1", client.getBaseUrl());
     TEST_ASSERT_EQUAL_STRING("24:6F:28:01:00:01", client.getMacAddress());
+
+    // Whitespace and trailing slashes are normalized out of base URL
+    client.setConfig("  https://menara-be.digilabui.cloud/api/v1///  ");
+    TEST_ASSERT_EQUAL_STRING("https://menara-be.digilabui.cloud/api/v1", client.getBaseUrl());
+    TEST_ASSERT_TRUE(client.isHttps());
 }
 
 void test_api_client_command_struct_layout(void) {
     ActuatorCommand cmd;
     memset(&cmd, 0, sizeof(ActuatorCommand));
     strncpy(cmd.command_id, "cmd-9999", sizeof(cmd.command_id) - 1);
+    strncpy(cmd.actuator_type, "grow_light", sizeof(cmd.actuator_type) - 1);
+    cmd.channel = 3;
     strncpy(cmd.command, "turn_on", sizeof(cmd.command) - 1);
     cmd.duration_seconds = 45;
 
     TEST_ASSERT_EQUAL_STRING("cmd-9999", cmd.command_id);
+    TEST_ASSERT_EQUAL_STRING("grow_light", cmd.actuator_type);
+    TEST_ASSERT_EQUAL_UINT8(3, cmd.channel);
     TEST_ASSERT_EQUAL_STRING("turn_on", cmd.command);
     TEST_ASSERT_EQUAL_UINT32(45, cmd.duration_seconds);
 
@@ -129,6 +159,12 @@ void test_api_client_command_struct_layout(void) {
     TEST_ASSERT_TRUE(client.postReading(r, &retryable));
     TEST_ASSERT_TRUE(retryable);
     TEST_ASSERT_TRUE(client.ackCommand("cmd-9999", "acked", "OK", "2026-11-05T12:00:00Z"));
+
+    ActuatorHeartbeatState hbStates[2] = {
+        {1, "sprinkler", false, 0},
+        {3, "grow_light", true, 30},
+    };
+    TEST_ASSERT_TRUE(client.sendHeartbeat(hbStates, 2, 3600, -58));
 }
 
 void test_api_client_https_detection(void) {
@@ -439,6 +475,7 @@ int run_networking_tests() {
     RUN_TEST(test_config_storage_validation_template_placeholder);
     RUN_TEST(test_config_storage_validation_valid_ssid);
     RUN_TEST(test_config_storage_load_fallback_secrets);
+    RUN_TEST(test_config_storage_api_url_resolution);
 
     // 2. WiFiManager
     RUN_TEST(test_wifi_manager_initial_credentials);

@@ -24,8 +24,15 @@
 #define I2C_SDA_PIN             21   // GPIO21: BH1750 I2C Data
 #define I2C_SCL_PIN             22   // GPIO22: BH1750 I2C Clock
 
-#define RELAY_PIN               26   // GPIO26: Active-Low Sprinkler Relay
+#define RELAY_PIN               26   // GPIO26: Active-Low Sprinkler Relay (Channel 1)
 #define RELAY_ACTIVE_LOW        true
+
+// Multi-Channel Actuator Relay Pin Mapping (4-Channel Relay Module)
+#define ACTUATOR_CHANNEL_COUNT  4
+#define RELAY_CH1_PIN           26   // Channel 1: sprinkler / valve / pump
+#define RELAY_CH2_PIN           25   // Channel 2: mister
+#define RELAY_CH3_PIN           33   // Channel 3: grow_light
+#define RELAY_CH4_PIN           14   // Channel 4: shade_net
 
 // Optional visual status LED on ESP32 DevKit (GPIO2)
 #define STATUS_LED_PIN          2
@@ -34,6 +41,20 @@
 // Hold on boot for 3s to trigger Wi-Fi Captive Portal setup
 #define CONFIG_BUTTON_PIN       0
 #define CONFIG_BUTTON_HOLD_SEC  3
+
+// ==============================================================================
+// 16x2 I2C LCD & Capacitive Touch UI Configuration
+// ==============================================================================
+#define LCD_I2C_ADDR             0x27   // PCF8574 I2C backpack address (alt: 0x3F)
+#define LCD_COLS                 16
+#define LCD_ROWS                 2
+#define LCD_REFRESH_INTERVAL_MS  1000   // Periodic screen refresh cadence (1s)
+#define LCD_BACKLIGHT_TIMEOUT_MS 60000  // Auto-dim backlight after 60s inactivity (0 = disabled)
+
+#define TOUCH_PIN                27     // GPIO27: TTP223 digital capacitive touch output (HIGH = touched)
+#define TOUCH_ACTIVE_HIGH        true
+#define TOUCH_DEBOUNCE_MS        50     // Debounce window
+#define TOUCH_LONG_PRESS_MS      2000   // 2s hold toggles backlight
 
 // ==============================================================================
 // Captive Portal Onboarding Configuration
@@ -47,9 +68,10 @@
 // ==============================================================================
 // Timing Intervals (Seconds / Milliseconds)
 // ==============================================================================
-#define SEND_INTERVAL_S         300  // Production reading interval: 5 minutes
+#define SEND_INTERVAL_S         15  // Production reading interval: 5 minutes
 #define MOCK_SEND_INTERVAL_S    15   // Mock environment interval: 15 seconds (fast feedback)
 #define COMMAND_POLL_INTERVAL_S 15   // Poll pending commands every 15 seconds
+#define HEARTBEAT_INTERVAL_S    60   // Report node & actuator channel health every 60 seconds
 #define NTP_SYNC_INTERVAL_S     3600 // NTP resync every 1 hour
 
 #if MOCK_ENVIRONMENT

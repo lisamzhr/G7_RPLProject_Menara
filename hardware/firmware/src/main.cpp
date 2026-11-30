@@ -9,11 +9,13 @@
 #endif
 
 #include "core/reading_buffer.h"
-#include "actuators/relay.h"
+#include "actuators/actuator_manager.h"
 #include "net/config_storage.h"
 #include "net/wifi_manager.h"
 #include "net/api_client.h"
 #include "net/time_sync.h"
+#include "ui/touch_input.h"
+#include "ui/lcd_ui.h"
 
 #if MOCK_ENVIRONMENT
 #include "sensors/mock_sensors.h"
@@ -30,7 +32,16 @@ WiFiManager wifiManager;
 ApiClient apiClient;
 TimeSync timeSync(NTP_SERVER, GMT_OFFSET_SEC, DAYLIGHT_OFFSET);
 ReadingBuffer readingBuffer(BUFFER_MAX_READINGS);
-RelayActuator sprinklerRelay(RELAY_PIN, RELAY_ACTIVE_LOW, RELAY_MAX_ON_SECONDS);
+static const uint8_t ACTUATOR_PINS[ACTUATOR_CHANNEL_COUNT] = {
+    RELAY_CH1_PIN, RELAY_CH2_PIN, RELAY_CH3_PIN, RELAY_CH4_PIN
+};
+static const char* const ACTUATOR_TYPES[ACTUATOR_CHANNEL_COUNT] = {
+    "sprinkler", "mister", "grow_light", "shade_net"
+};
+ActuatorManager actuatorManager(ACTUATOR_PINS, ACTUATOR_TYPES, ACTUATOR_CHANNEL_COUNT, RELAY_ACTIVE_LOW, RELAY_MAX_ON_SECONDS);
+TouchInput touchSensor(TOUCH_PIN, TOUCH_ACTIVE_HIGH, TOUCH_DEBOUNCE_MS, TOUCH_LONG_PRESS_MS);
+LcdUi lcdUi(LCD_I2C_ADDR, LCD_COLS, LCD_ROWS, I2C_SDA_PIN, I2C_SCL_PIN, LCD_REFRESH_INTERVAL_MS, LCD_BACKLIGHT_TIMEOUT_MS);
+UiSnapshot uiSnapshot;
 
 #if MOCK_ENVIRONMENT
 MockSensors mockSensors(MOCK_INITIAL_SOIL_PCT, MOCK_SCENARIO_NORMAL);
@@ -42,13 +53,29 @@ LightSensor lightSensor(I2C_SDA_PIN, I2C_SCL_PIN);
 
 unsigned long lastSendMillis = 0;
 unsigned long lastCommandPollMillis = 0;
+unsigned long lastHeartbeatMillis = 0;
 unsigned long wifiDisconnectedSince = 0;
+
+void syncUiSnapshot() {
+    uiSnapshot.valve_on = actuatorManager.isAnyOn();
+    uiSnapshot.valve_remaining_s = actuatorManager.getMaxRemainingSeconds();
+    uiSnapshot.buffered_readings = readingBuffer.size();
+    uiSnapshot.buffer_capacity = BUFFER_MAX_READINGS;
+    uiSnapshot.wifi_connected = wifiManager.isConnected();
+    uiSnapshot.portal_active = wifiManager.isPortalActive();
+    uiSnapshot.wifi_rssi = wifiManager.getRSSI();
+    strncpy(uiSnapshot.wifi_ssid, wifiManager.getSSID(), sizeof(uiSnapshot.wifi_ssid) - 1);
+    uiSnapshot.wifi_ssid[sizeof(uiSnapshot.wifi_ssid) - 1] = '\0';
+    strncpy(uiSnapshot.mac_address, apiClient.getMacAddress(), sizeof(uiSnapshot.mac_address) - 1);
+    uiSnapshot.mac_address[sizeof(uiSnapshot.mac_address) - 1] = '\0';
+}
 
 void printMenu() {
     Serial.println("\n------------------------------------------------------------");
     Serial.println("[RoofGarden Controller] Interactive Serial Shortcuts:");
     Serial.println("  'c' or 'p' -> Launch Wi-Fi Captive Portal for phone setup");
     Serial.println("  'm'        -> Display this sensor node's hardware MAC address");
+    Serial.println("  't'        -> Simulate capacitive touch tap (cycle LCD screen)");
     Serial.println("  'F'        -> Factory reset (Clear saved Wi-Fi in NVS)");
 #if MOCK_ENVIRONMENT
     Serial.println("  '1' or 'n' -> Switch to NORMAL scenario (Healthy garden)");
@@ -106,9 +133,19 @@ void setup() {
     Serial.printf("  Target API:       %s\n", currentConfig.api_base_url);
 #endif
 
-    // 3. Initialize Relay FIRST (Safety requirement: force safe OFF state on boot)
-    sprinklerRelay.begin();
-    Serial.println("[RoofGarden] Sprinkler relay initialized to SAFE OFF state.");
+    // 3. Initialize Relays FIRST (Safety requirement: force safe OFF state on boot)
+    actuatorManager.begin();
+    Serial.printf("[RoofGarden] %u-channel actuator relay manager initialized to SAFE OFF state.\n",
+                  (unsigned int)actuatorManager.getChannelCount());
+
+    // 3b. Initialize Touch Sensor & 16x2 I2C LCD UI
+    touchSensor.begin();
+    if (lcdUi.begin(millis())) {
+        Serial.printf("[UI] 16x2 I2C LCD detected at 0x%02X.\n", LCD_I2C_ADDR);
+        lcdUi.showOverlay("MENARA Node", "Booting...", millis());
+    } else {
+        Serial.printf("[UI] Warning: 16x2 I2C LCD not detected at 0x%02X.\n", LCD_I2C_ADDR);
+    }
 
     // 4. Initialize Sensors (Physical or Mock)
 #if MOCK_ENVIRONMENT
@@ -128,15 +165,18 @@ void setup() {
     // 5. Connect to Wi-Fi or Launch Captive Portal
     if (forcePortal || !hasValidCreds) {
         Serial.println("[RoofGarden] No valid Wi-Fi credentials or BOOT triggered. Launching Captive Portal...");
+        lcdUi.showOverlay("Wi-Fi Setup Mode", "IP: 4.3.2.1", millis());
         wifiManager.startPortal(currentConfig, PORTAL_AP_SSID_PREFIX);
     } else {
         Serial.print("[RoofGarden] Connecting to Wi-Fi: ");
         Serial.println(currentConfig.wifi_ssid);
+        lcdUi.showOverlay("Connecting WiFi", currentConfig.wifi_ssid, millis());
         if (wifiManager.connect(15000)) {
             Serial.println("[RoofGarden] Wi-Fi Connected.");
             timeSync.begin();
         } else {
             Serial.println("[RoofGarden] Wi-Fi connection timed out. Launching Captive Portal for phone setup...");
+            lcdUi.showOverlay("Wi-Fi Setup Mode", "IP: 4.3.2.1", millis());
             wifiManager.startPortal(currentConfig, PORTAL_AP_SSID_PREFIX);
         }
     }
@@ -164,10 +204,24 @@ void handleSerialInput() {
                 Serial.println("---------------------------------\n");
                 break;
 
+            case 't':
+            case 'T':
+                lcdUi.handleTouch(TouchEvent::ShortTap, millis());
+                Serial.printf("[UI] Simulated touch tap -> Screen %u/4\n",
+                              static_cast<unsigned int>(lcdUi.getCurrentScreen()) + 1);
+                break;
+
             case 'F':
                 Serial.println("[Controller] Factory reset requested. Clearing NVS credentials...");
                 configStorage.clear();
                 memset(&currentConfig, 0, sizeof(DeviceConfig));
+                ConfigStorage::resolveApiBaseUrl(
+                    "",
+                    ConfigStorage::getDefaultApiBaseUrl(),
+                    currentConfig.api_base_url,
+                    sizeof(currentConfig.api_base_url)
+                );
+                apiClient.setConfig(currentConfig.api_base_url);
                 wifiManager.startPortal(currentConfig, PORTAL_AP_SSID_PREFIX);
                 break;
 
@@ -221,8 +275,22 @@ void handleSerialInput() {
                               wifiManager.isConnected() ? "Connected" : (wifiManager.isPortalActive() ? "Portal (SoftAP)" : "Disconnected"),
                               wifiManager.getRSSI());
                 Serial.printf("Portal Active:    %s\n", wifiManager.isPortalActive() ? "YES" : "NO");
-                Serial.printf("Sprinkler Relay:  %s\n", sprinklerRelay.isOn() ? "ON (Active)" : "OFF (Idle)");
+                Serial.printf("Actuators Any ON: %s\n", actuatorManager.isAnyOn() ? "YES" : "NO");
+                for (size_t i = 0; i < actuatorManager.getChannelCount(); ++i) {
+                    const ActuatorChannel* ch = actuatorManager.getChannel(i);
+                    if (ch) {
+                        Serial.printf("  Ch%u (%-10s GPIO%u): %s (%us rem)\n",
+                                      (unsigned int)ch->channel,
+                                      ch->type,
+                                      (unsigned int)ch->relay.getPin(),
+                                      ch->relay.isOn() ? "ON" : "OFF",
+                                      (unsigned int)ch->relay.getRemainingSeconds());
+                    }
+                }
                 Serial.printf("Buffered Reads:   %u / %u\n", (unsigned int)readingBuffer.size(), (unsigned int)BUFFER_MAX_READINGS);
+                Serial.printf("LCD UI Screen:    %u / 4 (Backlight: %s)\n",
+                              static_cast<unsigned int>(lcdUi.getCurrentScreen()) + 1,
+                              lcdUi.isBacklightOn() ? "ON" : "OFF");
 #if MOCK_ENVIRONMENT
                 float t = 0.0f, h = 0.0f;
                 mockSensors.readDHT(t, h);
@@ -246,12 +314,18 @@ void handleSerialInput() {
 }
 
 void loop() {
-    // 1. Process interactive serial commands
+    unsigned long now = millis();
+
+    // 1. Process interactive serial commands & capacitive touch sensor
     handleSerialInput();
+    TouchEvent touchEvent = touchSensor.update(now);
+    lcdUi.handleTouch(touchEvent, now);
 
     // 2. If Captive Portal is running, process its network stack
     if (wifiManager.isPortalActive()) {
         wifiManager.updatePortal();
+        syncUiSnapshot();
+        lcdUi.update(uiSnapshot, now);
 
         // Check if user submitted new credentials via phone browser
         if (wifiManager.isPortalConfigSaved()) {
@@ -277,10 +351,8 @@ void loop() {
         return;
     }
 
-    unsigned long now = millis();
-
-    // Enforce safety cutoff on relay if on
-    sprinklerRelay.update();
+    // Enforce safety cutoff on all actuator relay channels
+    actuatorManager.update();
 
     // Check WiFi health & Network Watchdog
     wifiManager.checkAndReconnect();
@@ -288,10 +360,10 @@ void loop() {
         if (wifiDisconnectedSince == 0) {
             wifiDisconnectedSince = now;
         } else if (now - wifiDisconnectedSince > 120000UL) {
-            // Safety: if relay is ON while network has been down > 120s, force OFF immediately
-            if (sprinklerRelay.isOn()) {
-                Serial.println("[Safety] Network watchdog triggered: WiFi offline >120s with relay ON. Cutting off relay!");
-                sprinklerRelay.turnOff();
+            // Safety: if any relay is ON while network has been down > 120s, force OFF immediately
+            if (actuatorManager.isAnyOn()) {
+                Serial.println("[Safety] Network watchdog triggered: WiFi offline >120s with actuator ON. Cutting off all relays!");
+                actuatorManager.emergencyStopAll();
             }
         }
     } else {
@@ -325,6 +397,12 @@ void loop() {
         Serial.printf("[Mock Sensor] Moisture: %.1f%% | Temp: %.1fC | Hum: %.1f%% | Lux: %.0f lx | Batt: %.2fV | Valid: %s\n",
                       reading.soil_moisture_pct, reading.temperature_c, reading.humidity_pct,
                       reading.lux, reading.battery_v, reading.is_valid ? "true" : "false");
+        uiSnapshot.temperature_c = reading.temperature_c;
+        uiSnapshot.humidity_pct = reading.humidity_pct;
+        uiSnapshot.dht_valid = true;
+        uiSnapshot.soil_moisture_pct = reading.soil_moisture_pct;
+        uiSnapshot.lux = reading.lux;
+        uiSnapshot.has_reading = true;
 #else
         // Read physical sensors
         reading.soil_moisture_pct = soilSensor.readMoisturePct();
@@ -346,6 +424,12 @@ void loop() {
         Serial.printf("[Sensor] Moisture: %.1f%% | Temp: %.1fC | Hum: %.1f%% | Lux: %.0f lx | Valid: %s\n",
                       reading.soil_moisture_pct, reading.temperature_c, reading.humidity_pct, reading.lux,
                       reading.is_valid ? "true" : "false");
+        uiSnapshot.temperature_c = reading.temperature_c;
+        uiSnapshot.humidity_pct = reading.humidity_pct;
+        uiSnapshot.dht_valid = dhtOk;
+        uiSnapshot.soil_moisture_pct = reading.soil_moisture_pct;
+        uiSnapshot.lux = reading.lux;
+        uiSnapshot.has_reading = true;
 #endif
 
         // Send or Buffer
@@ -374,10 +458,14 @@ void loop() {
                 Serial.printf("[API] Buffered current reading for retry (%u/%u in buffer).\n",
                               (unsigned int)readingBuffer.size(), (unsigned int)BUFFER_MAX_READINGS);
             } else if (!apiClient.postReading(reading)) {
+                uiSnapshot.has_api_attempt = true;
+                uiSnapshot.last_api_ok = false;
                 readingBuffer.push(reading);
                 Serial.printf("[API] Failed to send reading (%s). Buffered for retry (%u/%u in buffer).\n",
                               apiClient.getLastError(), (unsigned int)readingBuffer.size(), (unsigned int)BUFFER_MAX_READINGS);
             } else {
+                uiSnapshot.has_api_attempt = true;
+                uiSnapshot.last_api_ok = true;
                 Serial.println("[API] Sensor telemetry successfully sent to web app.");
             }
         } else {
@@ -397,37 +485,40 @@ void loop() {
             if (!apiClient.pollPendingCommands(cmd, hasCommand)) {
                 Serial.printf("[Command] Failed to poll commands (%s).\n", apiClient.getLastError());
             } else if (hasCommand) {
-                Serial.printf("[Command] Received from web app: %s (Duration: %us)\n", cmd.command, cmd.duration_seconds);
+                Serial.printf("[Command] Received from web app: %s (Type: %s, Ch: %u, Duration: %us)\n",
+                              cmd.command,
+                              cmd.actuator_type[0] ? cmd.actuator_type : "default",
+                              (unsigned int)cmd.channel,
+                              cmd.duration_seconds);
                 char execTs[32] = {0};
                 timeSync.getISO8601Timestamp(execTs, sizeof(execTs));
 
-                if (strcmp(cmd.command, "turn_on") == 0) {
-                    if (cmd.duration_seconds > 0 && sprinklerRelay.turnOn(cmd.duration_seconds)) {
+                char execResult[128] = {0};
+                bool execOk = actuatorManager.executeCommand(
+                    cmd.channel,
+                    cmd.actuator_type,
+                    cmd.command,
+                    cmd.duration_seconds,
+                    execResult,
+                    sizeof(execResult)
+                );
+
+                if (execOk) {
 #if MOCK_ENVIRONMENT
+                    if (strcmp(cmd.command, "turn_on") == 0 && ActuatorManager::isIrrigationType(cmd.actuator_type)) {
                         // React physically to irrigation event: replenish mock soil moisture!
                         mockSensors.notifyWatering(cmd.duration_seconds);
                         Serial.printf("[Mock] Irrigation active! Soil moisture replenished by ~%.1f%%.\n",
                                       (float)cmd.duration_seconds * 0.45f);
-#endif
-                        if (!apiClient.ackCommand(cmd.command_id, "acked", "Valve opened successfully", execTs)) {
-                            Serial.printf("[Command] Failed to acknowledge command %s (%s).\n",
-                                          cmd.command_id, apiClient.getLastError());
-                        }
-                    } else {
-                        if (!apiClient.ackCommand(cmd.command_id, "failed", "Invalid duration or relay turnOn failed", execTs)) {
-                            Serial.printf("[Command] Failed to acknowledge command %s (%s).\n",
-                                          cmd.command_id, apiClient.getLastError());
-                        }
                     }
-                } else if (strcmp(cmd.command, "turn_off") == 0) {
-                    sprinklerRelay.turnOff();
-                    if (!apiClient.ackCommand(cmd.command_id, "acked", "Valve closed successfully", execTs)) {
+#endif
+                    if (!apiClient.ackCommand(cmd.command_id, "acked", execResult, execTs)) {
                         Serial.printf("[Command] Failed to acknowledge command %s (%s).\n",
                                       cmd.command_id, apiClient.getLastError());
                     }
                 } else {
-                    Serial.printf("[Command] Unknown command '%s'. Acknowledging as failed to unblock queue.\n", cmd.command);
-                    if (!apiClient.ackCommand(cmd.command_id, "failed", "Unsupported command", execTs)) {
+                    Serial.printf("[Command] Execution failed for %s: %s\n", cmd.command_id, execResult);
+                    if (!apiClient.ackCommand(cmd.command_id, "failed", execResult, execTs)) {
                         Serial.printf("[Command] Failed to acknowledge command %s (%s).\n",
                                       cmd.command_id, apiClient.getLastError());
                     }
@@ -435,6 +526,28 @@ void loop() {
             }
         }
     }
+
+    // 5. Periodic Node & Actuator Heartbeat
+    if (now - lastHeartbeatMillis >= (HEARTBEAT_INTERVAL_S * 1000UL)) {
+        lastHeartbeatMillis = now;
+        if (wifiManager.isConnected()) {
+            ActuatorHeartbeatState states[ACTUATOR_MAX_CHANNELS];
+            size_t count = actuatorManager.getChannelCount();
+            for (size_t i = 0; i < count; ++i) {
+                const ActuatorChannel* ch = actuatorManager.getChannel(i);
+                states[i].channel = ch->channel;
+                states[i].type = ch->type;
+                states[i].is_on = ch->relay.isOn();
+                states[i].remaining_seconds = ch->relay.getRemainingSeconds();
+            }
+            if (!apiClient.sendHeartbeat(states, count, now / 1000UL, wifiManager.getRSSI())) {
+                Serial.printf("[Heartbeat] Failed to send heartbeat (%s).\n", apiClient.getLastError());
+            }
+        }
+    }
+
+    syncUiSnapshot();
+    lcdUi.update(uiSnapshot, now);
 
     delay(50);
 }

@@ -169,6 +169,8 @@ All authenticated endpoints require an `Authorization: Bearer <jwt_token>` heade
   {
     "command_id": "5f64d7c2-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
     "actuator_id": "1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d",
+    "actuator_type": "sprinkler",
+    "channel": 1,
     "command": "turn_on",
     "duration_seconds": 30,
     "requested_at": "2026-11-06T15:31:00Z"
@@ -196,6 +198,34 @@ All authenticated endpoints require an `Authorization: Bearer <jwt_token>` heade
 {
   "status": "acknowledged",
   "command_id": "5f64d7c2-1a2b-4c3d-8e4f-5a6b7c8d9e0f"
+}
+```
+
+---
+
+### 2.4 Report Node & Actuator Channel Heartbeat
+- **Method / Path**: `POST /api/v1/nodes/{id}/heartbeat`
+- **Path Parameter**: `{id}` can be either the sensor node identifier (`esp32-<mac>`) or its hardware MAC address.
+- **Headers**:
+  - `X-Node-MAC: <mac_address>`
+- **Request Body**:
+```json
+{
+  "uptime_seconds": 3600,
+  "wifi_rssi": -58,
+  "actuators": [
+    { "channel": 1, "type": "sprinkler", "is_on": false, "remaining_seconds": 0 },
+    { "channel": 2, "type": "mister", "is_on": true, "remaining_seconds": 25 }
+  ]
+}
+```
+- **Response `200 OK`**:
+```json
+{
+  "status": "ok",
+  "node_id": "esp32-246f28aabbcc",
+  "server_time": "2026-11-30T15:30:00Z",
+  "actuators_updated": 2
 }
 ```
 
@@ -570,14 +600,27 @@ All authenticated endpoints require an `Authorization: Bearer <jwt_token>` heade
   {
     "id": "1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d",
     "zone_id": "e2f89c4d-6b5e-4c7b-9f21-728b9c1d3e4f",
+    "name": "Zone A Sprinkler",
     "type": "sprinkler",
     "driver": "relay",
+    "channel": 1,
+    "gpio_pin": 26,
     "max_on_seconds": 60,
     "min_interval_minutes": 120,
+    "status": "active",
+    "last_seen_at": "2026-11-30T15:30:00Z",
     "last_action": null
   }
 ]
 ```
+
+---
+
+### 4.6b Create / Get / Update / Delete Actuator
+- **Create**: `POST /api/v1/actuators` (`201 Created`) — body: `{ "zone_id": "...", "type": "grow_light", "name": "...", "driver": "relay", "channel": 3, "gpio_pin": 33, "max_on_seconds": 60, "min_interval_minutes": 120 }` (`channel` auto-assigned from `type` if omitted: `sprinkler`/`valve`/`pump`→1, `mister`→2, `grow_light`→3, `shade_net`→4).
+- **Get**: `GET /api/v1/actuators/{id}` (`200 OK`).
+- **Update**: `PATCH /api/v1/actuators/{id}` (`200 OK`) — update `name`, `type`, `driver`, `channel` (`1..4`), `gpio_pin`, `max_on_seconds`, `min_interval_minutes`, or `status` (`active` | `offline` | `maintenance`).
+- **Delete**: `DELETE /api/v1/actuators/{id}` (`204 No Content`).
 
 ---
 

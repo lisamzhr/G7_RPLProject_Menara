@@ -17,6 +17,27 @@
       "top": -20,
       "left": 130,
       "attrs": { "resistance": "330" }
+    },
+    {
+      "type": "wokwi-lcd1602",
+      "id": "lcd1",
+      "top": -180,
+      "left": -40,
+      "attrs": { "pins": "i2c", "i2cAddress": "0x27" }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "touch_btn",
+      "top": 60,
+      "left": 150,
+      "attrs": { "color": "green", "label": "Touch Sensor (GPIO27)" }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r_touch",
+      "top": 115,
+      "left": 150,
+      "attrs": { "resistance": "10000" }
     }
   ],
   "connections": [
@@ -24,7 +45,15 @@
     [ "esp:RX", "$serialMonitor:TX", "", [] ],
     [ "esp:26", "relay_led:A", "cyan", [ "v0" ] ],
     [ "relay_led:K", "r1:1", "black", [ "v0" ] ],
-    [ "r1:2", "esp:GND.1", "black", [ "v0" ] ]
+    [ "r1:2", "esp:GND.1", "black", [ "v0" ] ],
+    [ "lcd1:SDA", "esp:21", "blue", [ "v0" ] ],
+    [ "lcd1:SCL", "esp:22", "yellow", [ "v0" ] ],
+    [ "lcd1:VCC", "esp:5V", "red", [ "v0" ] ],
+    [ "lcd1:GND", "esp:GND.2", "black", [ "v0" ] ],
+    [ "touch_btn:1.l", "esp:3V3", "red", [ "v0" ] ],
+    [ "touch_btn:2.l", "esp:27", "green", [ "v0" ] ],
+    [ "touch_btn:2.r", "r_touch:1", "black", [ "v0" ] ],
+    [ "r_touch:2", "esp:GND.2", "black", [ "v0" ] ]
   ],
   "dependencies": {}
 }

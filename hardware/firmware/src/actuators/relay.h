@@ -33,6 +33,9 @@ private:
     bool _isOn;
     unsigned long _turnOnMillis;
     uint32_t _targetDurationSeconds;
+#if !defined(ARDUINO)
+    uint8_t _nativePinState;
+#endif
 
     void setPhysicalState(bool on);
 };

@@ -11,6 +11,7 @@
 static bool beginHttpClient(HTTPClient& http, WiFiClient& plainClient, WiFiClientSecure& secureClient, bool isHttps, const String& url) {
     if (isHttps) {
         secureClient.setInsecure();
+        secureClient.setHandshakeTimeout(15);
         return http.begin(secureClient, url);
     } else {
         return http.begin(plainClient, url);
@@ -78,7 +79,22 @@ ApiClient::ApiClient(const char* baseUrl, const char* macAddress) : _lastHttpCod
 
 void ApiClient::setConfig(const char* baseUrl, const char* macAddress) {
     memset(_baseUrl, 0, sizeof(_baseUrl));
-    if (baseUrl) strncpy(_baseUrl, baseUrl, sizeof(_baseUrl) - 1);
+    if (baseUrl) {
+        while (*baseUrl != '\0' && isWhitespace(*baseUrl)) {
+            baseUrl++;
+        }
+        size_t len = strlen(baseUrl);
+        while (len > 0 && (isWhitespace(baseUrl[len - 1]) || baseUrl[len - 1] == '/')) {
+            len--;
+        }
+        if (len >= sizeof(_baseUrl)) {
+            len = sizeof(_baseUrl) - 1;
+        }
+        if (len > 0) {
+            memcpy(_baseUrl, baseUrl, len);
+        }
+        _baseUrl[len] = '\0';
+    }
 
     if (macAddress != nullptr) {
         setMacAddress(macAddress);
@@ -320,6 +336,8 @@ bool ApiClient::postReading(const SensorReading& reading, bool* isRetryable) {
     }
     http.addHeader("Content-Type", "application/json");
     http.addHeader("X-Node-MAC", _macAddress);
+    http.setUserAgent("MENARA-ESP32/1.0");
+    http.setConnectTimeout(8000);
     http.setTimeout(8000);
 
     JsonDocument doc;
@@ -372,6 +390,7 @@ bool ApiClient::postReading(const SensorReading& reading, bool* isRetryable) {
 
 bool ApiClient::pollPendingCommands(ActuatorCommand& outCommand, bool& hasCommand) {
     hasCommand = false;
+    memset(&outCommand, 0, sizeof(ActuatorCommand));
 #if defined(ARDUINO)
     if (strlen(_baseUrl) == 0) {
         setLastError(0, "API base URL is not configured (set it in Captive Portal or secrets.h)");
@@ -393,6 +412,8 @@ bool ApiClient::pollPendingCommands(ActuatorCommand& outCommand, bool& hasComman
     }
     http.addHeader("Accept", "application/json");
     http.addHeader("X-Node-MAC", _macAddress);
+    http.setUserAgent("MENARA-ESP32/1.0");
+    http.setConnectTimeout(8000);
     http.setTimeout(8000);
 
     int httpCode = http.GET();
@@ -425,6 +446,8 @@ bool ApiClient::pollPendingCommands(ActuatorCommand& outCommand, bool& hasComman
     JsonObject first = array[0];
     const char* cid = first["command_id"] | "";
     const char* aid = first["actuator_id"] | "";
+    const char* atype = first["actuator_type"] | "";
+    uint8_t ch = first["channel"] | 0;
     const char* cmd = first["command"] | "";
     uint32_t dur = first["duration_seconds"] | 0;
 
@@ -432,6 +455,8 @@ bool ApiClient::pollPendingCommands(ActuatorCommand& outCommand, bool& hasComman
 
     strncpy(outCommand.command_id, cid, sizeof(outCommand.command_id) - 1);
     strncpy(outCommand.actuator_id, aid, sizeof(outCommand.actuator_id) - 1);
+    strncpy(outCommand.actuator_type, atype, sizeof(outCommand.actuator_type) - 1);
+    outCommand.channel = ch;
     strncpy(outCommand.command, cmd, sizeof(outCommand.command) - 1);
     outCommand.duration_seconds = dur;
 
@@ -469,6 +494,8 @@ bool ApiClient::ackCommand(const char* commandId, const char* status, const char
     }
     http.addHeader("Content-Type", "application/json");
     http.addHeader("X-Node-MAC", _macAddress);
+    http.setUserAgent("MENARA-ESP32/1.0");
+    http.setConnectTimeout(8000);
     http.setTimeout(8000);
 
     JsonDocument doc;
@@ -499,6 +526,79 @@ bool ApiClient::ackCommand(const char* commandId, const char* status, const char
     formatHttpError(httpCode, respBody.c_str(), _lastError, sizeof(_lastError));
     return false;
 #else
+    clearLastError(200);
+    return true;
+#endif
+}
+
+bool ApiClient::sendHeartbeat(const ActuatorHeartbeatState* states,
+                              size_t stateCount,
+                              unsigned long uptimeSeconds,
+                              int wifiRssi) {
+#if defined(ARDUINO)
+    if (strlen(_baseUrl) == 0) {
+        setLastError(0, "API base URL is not configured (set it in Captive Portal or secrets.h)");
+        return false;
+    }
+    if (strlen(_macAddress) == 0) {
+        setLastError(0, "Sensor node MAC address is not initialized");
+        return false;
+    }
+
+    HTTPClient http;
+    WiFiClient plainClient;
+    WiFiClientSecure secureClient;
+    String url = String(_baseUrl) + "/nodes/" + _macAddress + "/heartbeat";
+
+    if (!beginHttpClient(http, plainClient, secureClient, isHttps(), url)) {
+        setLastError(0, "Invalid API URL or failed to initialize HTTP/TLS client");
+        return false;
+    }
+    http.addHeader("Content-Type", "application/json");
+    http.addHeader("X-Node-MAC", _macAddress);
+    http.setUserAgent("MENARA-ESP32/1.0");
+    http.setConnectTimeout(8000);
+    http.setTimeout(8000);
+
+    JsonDocument doc;
+    doc["uptime_seconds"] = uptimeSeconds;
+    doc["wifi_rssi"] = wifiRssi;
+    JsonArray arr = doc["actuators"].to<JsonArray>();
+    if (states && stateCount > 0) {
+        for (size_t i = 0; i < stateCount; ++i) {
+            JsonObject obj = arr.add<JsonObject>();
+            obj["channel"] = states[i].channel;
+            if (states[i].type) {
+                obj["type"] = states[i].type;
+            }
+            obj["is_on"] = states[i].is_on;
+            obj["remaining_seconds"] = states[i].remaining_seconds;
+        }
+    }
+
+    String payload;
+    serializeJson(doc, payload);
+
+    int httpCode = http.POST(payload);
+    String respBody;
+    if (httpCode > 0 && httpCode != 200) {
+        respBody = http.getString();
+    }
+    http.end();
+
+    if (httpCode == 200) {
+        clearLastError(httpCode);
+        return true;
+    }
+
+    _lastHttpCode = httpCode;
+    formatHttpError(httpCode, respBody.c_str(), _lastError, sizeof(_lastError));
+    return false;
+#else
+    (void)states;
+    (void)stateCount;
+    (void)uptimeSeconds;
+    (void)wifiRssi;
     clearLastError(200);
     return true;
 #endif
