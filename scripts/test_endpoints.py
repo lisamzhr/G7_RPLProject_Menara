@@ -5,7 +5,7 @@ Usage (from the MENARA folder, backend running on localhost:8000):
     python scripts\\test_endpoints.py
 
 Optional env vars: BASE_URL, TEST_EMAIL, TEST_PASSWORD, INTERNAL_TOKEN.
-Writes full endpoint documentation (curl, request body, response) to api_docs.md.
+Writes full endpoint documentation (curl, request body, response) to docs/api/test-report.md.
 
 Safety: it never confirms or overrides a real alert and only sends `turn_off`
 to actuators, so no pump gets switched on. It does create one "TEST Garden"
@@ -27,7 +27,7 @@ API = f"{ROOT}/api/v1"
 EMAIL = os.getenv("TEST_EMAIL", "G7-RPL@gmail.com")
 PASSWORD = os.getenv("TEST_PASSWORD", "G7654321")
 INTERNAL_TOKEN = os.getenv("INTERNAL_TOKEN", "internal-cron-service-token-secret-xyz123")
-REPORT = "api_docs.md"
+REPORT = "docs/api/test-report.md"
 
 results: list[dict] = []
 section = ""

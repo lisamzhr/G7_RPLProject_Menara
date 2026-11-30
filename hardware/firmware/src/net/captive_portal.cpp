@@ -476,7 +476,15 @@ void CaptivePortal::handleSave() {
     memset(&_savedConfig, 0, sizeof(DeviceConfig));
     strncpy(_savedConfig.wifi_ssid, finalSsid.c_str(), sizeof(_savedConfig.wifi_ssid) - 1);
     strncpy(_savedConfig.wifi_pass, pass.c_str(), sizeof(_savedConfig.wifi_pass) - 1);
-    strncpy(_savedConfig.api_base_url, apiUrl.length() > 0 ? apiUrl.c_str() : _config.api_base_url, sizeof(_savedConfig.api_base_url) - 1);
+    const char* fallbackApiUrl = (strlen(_config.api_base_url) > 0)
+        ? _config.api_base_url
+        : ConfigStorage::getDefaultApiBaseUrl();
+    ConfigStorage::resolveApiBaseUrl(
+        apiUrl.c_str(),
+        fallbackApiUrl,
+        _savedConfig.api_base_url,
+        sizeof(_savedConfig.api_base_url)
+    );
 
     _configSaved = true;
 

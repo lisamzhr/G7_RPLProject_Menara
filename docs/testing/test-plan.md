@@ -135,7 +135,7 @@ flowchart TD
 - **Tool**: `scripts/test_endpoints.py` (88 comprehensive test cases).
 - **Verification Details**:
   - Validates correct HTTP status codes (200, 201, 204, 400, 401, 403, 404, 409, 422, 429).
-  - Validates response schemas against `api_docs.md`.
+  - Validates response schemas against `docs/api/test-report.md`.
   - Tests authentication boundaries with valid, expired, malformed, and missing bearer tokens.
 
 ### 4.6 Level 6: Frontend UI, Design System & Accessibility Testing
@@ -284,7 +284,7 @@ Ensure the backend service is running (`http://localhost:8000`):
 # From repository root
 python scripts/test_endpoints.py
 ```
-*Expected Result: 88/88 passed (100%), updates api_docs.md.*
+*Expected Result: 88/88 passed (100%), updates docs/api/test-report.md.*
 
 ### 8.4 Frontend Static Analysis & Production Build
 ```bash

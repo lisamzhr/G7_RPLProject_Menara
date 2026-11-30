@@ -160,7 +160,7 @@ pio run -t upload
 
 ## Testing & Quality Assurance
 
-The project enforces comprehensive test coverage across backend business logic, agentic AI modules, and API contracts. For the formal ISO/IEC/IEEE 29119 compliant test strategy, quality gates, and traceability matrix, see the [Software Test Plan](file:///C:/Projects/G7_RPLProject_Menara/docs/test-plan.md).
+The project enforces comprehensive test coverage across backend business logic, agentic AI modules, and API contracts. For the formal ISO/IEC/IEEE 29119 compliant test strategy, quality gates, and traceability matrix, see the [Software Test Plan](docs/testing/test-plan.md).
 
 ### 1. Backend Pytest Suite (89% Coverage)
 Run unit and integration tests across auth, garden lifecycles, dynamic MAC registration, multi-node per zone telemetry aggregation, actuator cooldowns, background jobs, and alert feedback:
@@ -179,7 +179,7 @@ pytest -v
 *Current test metrics: **31 passing tests**, 0 failures.*
 
 ### 3. End-to-End API Test Suite
-Run comprehensive live REST contract tests against the running backend (93 assertions covering all endpoints, auto-generating [`api_docs.md`](file:///C:/Projects/G7_RPLProject_Menara/api_docs.md)):
+Run comprehensive live REST contract tests against the running backend (93 assertions covering all endpoints, auto-generating [`docs/api/test-report.md`](docs/api/test-report.md)):
 ```bash
 python scripts/test_endpoints.py
 ```
@@ -195,9 +195,23 @@ npm run build
 
 ---
 
+## Documentation
+
+All project documentation is organized under [`docs/`](docs/README.md):
+
+- **[Documentation Index](docs/README.md)**
+- **[System Architecture](docs/architecture/system-architecture.md)**
+- **[API Contract Specification](docs/api/api-contract.md)** & **[E2E API Test Report](docs/api/test-report.md)**
+- **[ESP32 Firmware & Hardware Guide](docs/hardware/firmware-guide.md)** & **[Circuit Diagram](docs/hardware/circuit.md)**
+- **[Horticultural Threshold Profiles](docs/domain/thresholds.md)**
+- **[Deployment Guide](docs/operations/deployment.md)**
+- **[Software Test Plan](docs/testing/test-plan.md)**
+
+---
+
 ## Domain Guidelines & Rules
 
-All development adheres to project invariants detailed in [`AGENTS.md`](file:///C:/Projects/G7_RPLProject_Menara/AGENTS.md):
+All development adheres to project invariants detailed in [`AGENTS.md`](AGENTS.md):
 - **Terminology**: Never use the ambiguous term "device"; use **Sensor Nodes** (inputs) and **Actuators** (outputs).
 - **Button Styling**: Always utilize standardized CSS classes (`.app-btn-primary`, `.app-btn-secondary`, `.app-btn-danger`, `.app-btn-danger-solid`, `.zone-chip`) from `frontend/src/styles/app-shell.css`.
 - **External Meteorological APIs**: Parse multi-day nested forecast slots from BMKG, matching UTC now, and apply rain probability heuristics when direct percentages are omitted.

@@ -18,19 +18,12 @@
 #define LOW 0
 #endif
 
-static uint8_t s_relay_pin_state = 0xFF;
-static uint8_t s_relay_pin_mode = 0xFF;
 static unsigned long s_simulated_relay_millis = 0;
 static bool s_use_simulated_millis = false;
 
 static inline void pinMode(uint8_t pin, uint8_t mode) {
     (void)pin;
-    s_relay_pin_mode = mode;
-}
-
-static inline void digitalWrite(uint8_t pin, uint8_t val) {
-    (void)pin;
-    s_relay_pin_state = val;
+    (void)mode;
 }
 
 static inline unsigned long get_relay_millis() {
@@ -46,7 +39,11 @@ static inline unsigned long get_relay_millis() {
 
 RelayActuator::RelayActuator(uint8_t pin, bool activeLow, uint32_t hardMaxSeconds)
     : _pin(pin), _activeLow(activeLow), _hardMaxSeconds(hardMaxSeconds),
-      _isOn(false), _turnOnMillis(0), _targetDurationSeconds(0) {}
+      _isOn(false), _turnOnMillis(0), _targetDurationSeconds(0)
+#if !defined(ARDUINO)
+      , _nativePinState(0xFF)
+#endif
+{}
 
 void RelayActuator::begin() {
     pinMode(_pin, OUTPUT);
@@ -56,11 +53,12 @@ void RelayActuator::begin() {
 
 void RelayActuator::setPhysicalState(bool on) {
     _isOn = on;
-    if (_activeLow) {
-        digitalWrite(_pin, on ? LOW : HIGH);
-    } else {
-        digitalWrite(_pin, on ? HIGH : LOW);
-    }
+    uint8_t level = _activeLow ? (on ? LOW : HIGH) : (on ? HIGH : LOW);
+#if defined(ARDUINO)
+    digitalWrite(_pin, level);
+#else
+    _nativePinState = level;
+#endif
 }
 
 bool RelayActuator::turnOn(uint32_t requestedDurationSeconds) {
@@ -121,6 +119,6 @@ void RelayActuator::simulateElapsedMs(unsigned long ms) {
 }
 
 uint8_t RelayActuator::getPhysicalPinState() const {
-    return s_relay_pin_state;
+    return _nativePinState;
 }
 #endif

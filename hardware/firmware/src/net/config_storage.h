@@ -35,4 +35,26 @@ public:
      * @brief Check whether configuration contains minimally valid connection info.
      */
     static bool isValid(const DeviceConfig& config);
+
+    /**
+     * @brief Return the compile-time default API base URL from secrets.h (or secrets.example.h).
+     */
+    static const char* getDefaultApiBaseUrl();
+
+    /**
+     * @brief Check whether an API URL is empty or the unconfigured example placeholder.
+     */
+    static bool isPlaceholderApiUrl(const char* url);
+
+    /**
+     * @brief Resolve effective API base URL from a saved NVS value and compile-time default.
+     * Falls back to defaultUrl if savedUrl is empty or still the example placeholder.
+     */
+    static void resolveApiBaseUrl(const char* savedUrl, const char* defaultUrl, char* outUrl, size_t outUrlSize);
+
+    /**
+     * @brief Normalize API URL before writing to NVS.
+     * Returns "" when url matches defaultUrl so future secrets.h updates are not shadowed.
+     */
+    static const char* normalizeApiUrlForStorage(const char* url, const char* defaultUrl);
 };

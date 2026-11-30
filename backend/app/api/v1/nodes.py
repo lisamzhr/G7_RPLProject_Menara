@@ -15,12 +15,19 @@ from app.schemas.nodes import (
     CommandAckRequest,
     CommandAckResponse,
     NodeCommandOut,
+    NodeHeartbeatRequest,
+    NodeHeartbeatResponse,
     SensorNodeOut,
     SensorNodeRegister,
     SensorNodeUpdate,
     normalize_mac,
 )
-from app.services.command_service import acknowledge_command, get_pending_commands_for_node
+from app.services.command_service import (
+    acknowledge_command,
+    get_pending_commands_for_node,
+    record_node_heartbeat,
+    resolve_actuator_channel,
+)
 
 router = APIRouter()
 
@@ -227,6 +234,7 @@ def get_node_commands(
     db: Session = Depends(get_db),
 ):
     node = _authenticate_node_by_mac(db, id, x_node_mac)
+    record_node_heartbeat(db, node)
     db.commit()
 
     pending = get_pending_commands_for_node(db, node.id)
@@ -234,12 +242,37 @@ def get_node_commands(
         NodeCommandOut(
             command_id=cmd.id,
             actuator_id=cmd.actuator_id,
+            actuator_type=cmd.actuator.type if cmd.actuator else None,
+            channel=resolve_actuator_channel(cmd.actuator) if cmd.actuator else None,
             command=cmd.command,
             duration_seconds=cmd.duration_seconds,
             requested_at=cmd.requested_at,
         )
         for cmd in pending
     ]
+
+
+@router.post(
+    "/{id}/heartbeat",
+    response_model=NodeHeartbeatResponse,
+    summary="Report node and actuator channel health heartbeat (authenticated via X-Node-MAC)",
+)
+def post_node_heartbeat(
+    id: str,
+    heartbeat: NodeHeartbeatRequest,
+    x_node_mac: str | None = Header(None, alias="X-Node-MAC"),
+    db: Session = Depends(get_db),
+):
+    node = _authenticate_node_by_mac(db, id, x_node_mac)
+    reported_channels = [item.channel for item in heartbeat.actuators] if heartbeat.actuators else None
+    actuators_updated = record_node_heartbeat(db, node, reported_channels=reported_channels)
+    db.commit()
+    return NodeHeartbeatResponse(
+        status="ok",
+        node_id=node.id,
+        server_time=datetime.now(UTC),
+        actuators_updated=actuators_updated,
+    )
 
 
 @router.post(

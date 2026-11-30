@@ -38,6 +38,9 @@ def job_verify_actuator_responses():
             if not exec_at:
                 continue
 
+            if not act.actuator or act.actuator.type not in {"sprinkler", "valve", "pump", "mister"}:
+                continue
+
             zone = act.actuator.zone
             node_ids = [n.id for n in zone.sensor_nodes]
             if not node_ids:

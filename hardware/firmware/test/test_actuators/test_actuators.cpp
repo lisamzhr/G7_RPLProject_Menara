@@ -1,5 +1,7 @@
 #include <unity.h>
 #include "actuators/relay.h"
+#include "actuators/actuator_manager.h"
+#include <cstring>
 #include <cstdint>
 
 void setUp(void) {}
@@ -150,6 +152,61 @@ void test_relay_network_offline_flood_watchdog_rule(void) {
     TEST_ASSERT_EQUAL_UINT8(1, relay.getPhysicalPinState());
 }
 
+void test_actuator_manager_boot_safety_and_routing(void) {
+    const uint8_t pins[4] = {26, 25, 33, 14};
+    const char* const types[4] = {"sprinkler", "mister", "grow_light", "shade_net"};
+    ActuatorManager mgr(pins, types, 4, true, 60);
+    mgr.begin();
+
+    TEST_ASSERT_EQUAL_UINT(4, mgr.getChannelCount());
+    TEST_ASSERT_FALSE(mgr.isAnyOn());
+    for (size_t i = 0; i < 4; ++i) {
+        const ActuatorChannel* ch = mgr.getChannel(i);
+        TEST_ASSERT_NOT_NULL(ch);
+        TEST_ASSERT_FALSE(ch->relay.isOn());
+        TEST_ASSERT_EQUAL_UINT8(1, ch->relay.getPhysicalPinState());
+    }
+
+    char result[128] = {0};
+    // Route by explicit channel 3 (grow_light)
+    TEST_ASSERT_TRUE(mgr.executeCommand(3, "grow_light", "turn_on", 45, result, sizeof(result)));
+    TEST_ASSERT_TRUE(mgr.getChannel(2)->relay.isOn());
+    TEST_ASSERT_EQUAL_UINT8(0, mgr.getChannel(2)->relay.getPhysicalPinState());
+    TEST_ASSERT_FALSE(mgr.getChannel(0)->relay.isOn());
+    TEST_ASSERT_TRUE(mgr.isAnyOn());
+    TEST_ASSERT_NOT_NULL(strstr(result, "Channel 3"));
+
+    // Route by actuator type ("mister" -> channel 2) when channel is 0
+    TEST_ASSERT_TRUE(mgr.executeCommand(0, "mister", "turn_on", 20, result, sizeof(result)));
+    TEST_ASSERT_TRUE(mgr.getChannel(1)->relay.isOn());
+
+    // Backwards-compatible default to channel 1 when both channel=0 and type=""
+    TEST_ASSERT_TRUE(mgr.executeCommand(0, "", "turn_on", 15, result, sizeof(result)));
+    TEST_ASSERT_TRUE(mgr.getChannel(0)->relay.isOn());
+
+    // Out-of-range channel or unknown type is rejected
+    TEST_ASSERT_FALSE(mgr.executeCommand(9, "sprinkler", "turn_on", 10, result, sizeof(result)));
+    TEST_ASSERT_FALSE(mgr.executeCommand(0, "laser", "turn_on", 10, result, sizeof(result)));
+
+    // Emergency stop shuts off every active channel
+    mgr.emergencyStopAll();
+    TEST_ASSERT_FALSE(mgr.isAnyOn());
+    for (size_t i = 0; i < 4; ++i) {
+        TEST_ASSERT_FALSE(mgr.getChannel(i)->relay.isOn());
+        TEST_ASSERT_EQUAL_UINT8(1, mgr.getChannel(i)->relay.getPhysicalPinState());
+    }
+}
+
+void test_actuator_manager_irrigation_type_helper(void) {
+    TEST_ASSERT_TRUE(ActuatorManager::isIrrigationType("sprinkler"));
+    TEST_ASSERT_TRUE(ActuatorManager::isIrrigationType("valve"));
+    TEST_ASSERT_TRUE(ActuatorManager::isIrrigationType("pump"));
+    TEST_ASSERT_TRUE(ActuatorManager::isIrrigationType("mister"));
+    TEST_ASSERT_TRUE(ActuatorManager::isIrrigationType(""));
+    TEST_ASSERT_FALSE(ActuatorManager::isIrrigationType("grow_light"));
+    TEST_ASSERT_FALSE(ActuatorManager::isIrrigationType("shade_net"));
+}
+
 int run_actuator_tests() {
     UNITY_BEGIN();
     RUN_TEST(test_relay_initialization_safety);
@@ -162,6 +219,8 @@ int run_actuator_tests() {
     RUN_TEST(test_relay_auto_cutoff_on_hard_max);
     RUN_TEST(test_relay_update_when_off_is_noop);
     RUN_TEST(test_relay_network_offline_flood_watchdog_rule);
+    RUN_TEST(test_actuator_manager_boot_safety_and_routing);
+    RUN_TEST(test_actuator_manager_irrigation_type_helper);
     return UNITY_END();
 }
 

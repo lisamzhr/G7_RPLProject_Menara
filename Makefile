@@ -41,7 +41,7 @@ test-hardware:
 	cd hardware/firmware && pio test -e native
 
 build-mock-firmware:
-	cd hardware/firmware && pio run -e esp32dev_mock
+	cd hardware/firmware && pio run -e menara_mock
 
 build-native-mock:
 	g++ -std=c++17 -O2 -I hardware/firmware/src hardware/tools/native_mock_runner.cpp hardware/firmware/src/sensors/mock_sensors.cpp hardware/firmware/src/core/reading_buffer.cpp -lwininet -o hardware/firmware/mock_node.exe

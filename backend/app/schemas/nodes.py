@@ -4,7 +4,7 @@ import re
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 def normalize_mac(v: str) -> str:
@@ -50,9 +50,31 @@ class SensorNodeOut(BaseModel):
 class NodeCommandOut(BaseModel):
     command_id: str
     actuator_id: str
+    actuator_type: str | None = None
+    channel: int | None = None
     command: str
     duration_seconds: int
     requested_at: datetime
+
+
+class ActuatorChannelState(BaseModel):
+    channel: int = Field(..., ge=1, le=4)
+    type: str | None = None
+    is_on: bool = False
+    remaining_seconds: int = Field(0, ge=0)
+
+
+class NodeHeartbeatRequest(BaseModel):
+    actuators: list[ActuatorChannelState] = []
+    uptime_seconds: int | None = Field(None, ge=0)
+    wifi_rssi: int | None = None
+
+
+class NodeHeartbeatResponse(BaseModel):
+    status: str
+    node_id: str
+    server_time: datetime
+    actuators_updated: int
 
 
 class CommandAckRequest(BaseModel):

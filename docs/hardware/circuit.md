@@ -1,6 +1,6 @@
 # Menara Hardware Circuit Diagram
 
-This document describes the hardware schematic, power distribution, and GPIO pin mapping for the **MENARA RoofGarden ESP32 Sensor Node**, derived from the firmware configuration in [`hardware/firmware/include/config.h`](../hardware/firmware/include/config.h) and [`hardware/firmware/src/main.cpp`](../hardware/firmware/src/main.cpp).
+This document describes the hardware schematic, power distribution, and GPIO pin mapping for the **MENARA RoofGarden ESP32 Sensor Node**, derived from the firmware configuration in [`hardware/firmware/include/config.h`](../../hardware/firmware/include/config.h) and [`hardware/firmware/src/main.cpp`](../../hardware/firmware/src/main.cpp).
 
 ---
 
@@ -69,7 +69,7 @@ flowchart LR
     ESP -->|"GPIO26 (RELAY_PIN)"| RELAY
 ```
 
-> **\*Relay Power Note:** If using a **5V relay module** (as listed in [`docs/architecture.md`](./architecture.md)), its coil `VCC` requires a 5V supply (or a 3.3V-compatible relay / MOSFET driver) while `GPIO26` drives the Active-LOW `IN` pin. Do **not** draw solenoid valve or high-current relay coil power through the AP2112K-3.3 (`600mA` max, shared with ESP32 Wi-Fi TX peaks).
+> **\*Relay Power Note:** If using a **5V relay module** (as listed in [`docs/architecture/system-architecture.md`](../architecture/system-architecture.md)), its coil `VCC` requires a 5V supply (or a 3.3V-compatible relay / MOSFET driver) while `GPIO26` drives the Active-LOW `IN` pin. Do **not** draw solenoid valve or high-current relay coil power through the AP2112K-3.3 (`600mA` max, shared with ESP32 Wi-Fi TX peaks).
 
 ---
 
@@ -159,7 +159,7 @@ All pin assignments below are extracted directly from [`hardware/firmware/includ
 ## 4. Firmware Observations & Hardware Caveats
 
 1. **`SOIL_PIN` Pin Number vs. Comment (`config.h:22`):**
-   - `config.h` defines `#define SOIL_PIN 32` (ADC1_CH4), whereas the comment on the same line and [`docs/architecture.md`](./architecture.md) mention `GPIO34`. Both GPIO32 and GPIO34 are on **ADC1** (safe to use alongside Wi-Fi), and the compiled firmware reads **GPIO32**.
+   - `config.h` defines `#define SOIL_PIN 32` (ADC1_CH4), whereas the comment on the same line and [`docs/architecture/system-architecture.md`](../architecture/system-architecture.md) mention `GPIO34`. Both GPIO32 and GPIO34 are on **ADC1** (safe to use alongside Wi-Fi), and the compiled firmware reads **GPIO32**.
 2. **Battery Voltage Telemetry (`main.cpp:343`):**
    - In non-mock builds, `reading.battery_v` is currently hardcoded to `3.95f` (`// Estimated 1S LiPo voltage`). No ADC pin is currently wired or configured in firmware to sample `B+`/`OUT+`. If you add battery voltage monitoring later, use a high-impedance resistor divider (e.g., `100kΩ + 100kΩ` across `OUT+` to `GND`) into a free ADC1 pin such as `GPIO34` or `GPIO35`.
 3. **Relay Module Compatibility:**

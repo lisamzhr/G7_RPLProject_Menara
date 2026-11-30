@@ -122,3 +122,65 @@ def test_command_actuator_cooldown_rejection(client, db_session):
         json={"command": "turn_off"},
     )
     assert res_off.status_code == 200
+
+
+def test_actuator_crud_lifecycle_and_validation(client, db_session):
+    zone = db_session.query(PlantZone).first()
+
+    # Create grow_light without explicit channel -> auto-assigned channel 3
+    create_res = client.post(
+        "/api/v1/actuators",
+        json={
+            "zone_id": zone.id,
+            "type": "grow_light",
+            "name": "Top Grow Light",
+            "gpio_pin": 33,
+            "max_on_seconds": 120,
+            "min_interval_minutes": 15,
+        },
+    )
+    assert create_res.status_code == 201
+    created = create_res.json()
+    assert created["channel"] == 3
+    assert created["gpio_pin"] == 33
+    assert created["status"] == "active"
+    act_id = created["id"]
+
+    # Invalid channel > 4 rejected
+    bad_res = client.post(
+        "/api/v1/actuators",
+        json={"zone_id": zone.id, "type": "sprinkler", "channel": 5},
+    )
+    assert bad_res.status_code == 422
+
+    # Get single actuator
+    get_res = client.get(f"/api/v1/actuators/{act_id}")
+    assert get_res.status_code == 200
+    assert get_res.json()["name"] == "Top Grow Light"
+
+    # Update actuator
+    patch_res = client.patch(
+        f"/api/v1/actuators/{act_id}",
+        json={"name": "Updated Light", "channel": 4, "status": "maintenance"},
+    )
+    assert patch_res.status_code == 200
+    assert patch_res.json()["name"] == "Updated Light"
+    assert patch_res.json()["channel"] == 4
+    assert patch_res.json()["status"] == "maintenance"
+
+    # Outsider cannot get, patch, or delete
+    outsider = User(name="Outsider2", email="outsider2@garden.id", role="gardener")
+    db_session.add(outsider)
+    db_session.commit()
+    outsider_token = create_access_token(
+        {"sub": outsider.id, "email": outsider.email, "role": outsider.role}
+    )
+    outsider_headers = {"Authorization": f"Bearer {outsider_token}"}
+    assert client.get(f"/api/v1/actuators/{act_id}", headers=outsider_headers).status_code == 404
+    assert client.delete(f"/api/v1/actuators/{act_id}", headers=outsider_headers).status_code == 404
+
+    # Delete actuator
+    del_res = client.delete(f"/api/v1/actuators/{act_id}")
+    assert del_res.status_code == 204
+    assert client.get(f"/api/v1/actuators/{act_id}").status_code == 404
+
